@@ -1,0 +1,195 @@
+library(stringr)
+library(FactoMineR)
+library(reshape2)
+library(dplyr)
+library(ggsci)
+library(ggplot2)
+library(MASS)
+library(tidyr)
+library(ggpubr)
+library(pROC)
+
+GetGR = function(DataFrame,Ratio=T,Melt=F,SampleName="IgAN"){
+  Glycoforms = c("N1","N2","H1N1","N1A1","H1N1A1","H1N1A2","H1N2","H2N2","H1N2A1","H2N2A1","H2N2A2")
+  Glycoforms_detected = c(",N1,",",N2,",",H1N1,",",N1A1,",",H1N1A1,",",H1N1A2,",",H1N2,",",H2N2,",",H1N2A1,",",H2N2A1,",",H2N2A2,")
+  Patterns = c("\\[(3),.*?\\]","\\[(4),.*?\\]","\\[(7),.*?\\]","\\[(9),.*?\\]","\\[(11),.*?\\]","\\[(12),.*?\\]","\\[(15),.*?\\]","\\[(17),.*?\\]","\\[(19),.*?\\]")
+  Kept_frags = c("[1 to 24]","[1 to 10]","[11 to 24]","[1 to 14]","[15 to 24]")
+  Kept_levels = c("Level1","Level1b")
+  DataFrame=DataFrame[,c(11,25,39,41)]
+  colnames(DataFrame)=c("Frag","DT","Level","Sites")
+  DataFrame=DataFrame[DataFrame$Frag%in%Kept_frags,]
+  Hinge_PSMs=nrow(DataFrame)
+  DataFrame=DataFrame[DataFrame$Level%in%Kept_levels,]
+  Filter_PSMs=nrow(DataFrame)
+  PSM_3=DataFrame[str_detect(DataFrame$Sites,pattern="\\[3,"),]
+  PSM_4=DataFrame[str_detect(DataFrame$Sites,pattern="\\[4,"),]
+  PSM_7=DataFrame[str_detect(DataFrame$Sites,pattern="\\[7,"),]
+  PSM_9=DataFrame[str_detect(DataFrame$Sites,pattern="\\[9,"),]
+  PSM_11=DataFrame[str_detect(DataFrame$Sites,pattern="\\[11,"),]
+  PSM_12=DataFrame[str_detect(DataFrame$Sites,pattern="\\[12,"),]
+  PSM_15=DataFrame[str_detect(DataFrame$Sites,pattern="\\[15,"),]
+  PSM_17=DataFrame[str_detect(DataFrame$Sites,pattern="\\[17,"),]
+  PSM_19=DataFrame[str_detect(DataFrame$Sites,pattern="\\[19,"),]
+  PSM = list(PSM_3,PSM_4,PSM_7,PSM_9,PSM_11,PSM_12,PSM_15,PSM_17,PSM_19)
+  
+  MR_3=nrow(PSM_3)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[1 to 10]","[1 to 14]"),])
+  MR_4=nrow(PSM_4)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[1 to 10]","[1 to 14]"),])
+  MR_7=nrow(PSM_7)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[1 to 10]","[1 to 14]"),])
+  MR_9=nrow(PSM_9)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[1 to 10]","[1 to 14]"),])
+  MR_11=nrow(PSM_11)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[11 to 24]","[1 to 14]"),])
+  MR_12=nrow(PSM_12)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[11 to 24]","[1 to 14]"),])
+  MR_15=nrow(PSM_15)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[11 to 24]","[15 to 24]"),])
+  MR_17=nrow(PSM_17)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[11 to 24]","[15 to 24]"),])
+  MR_19=nrow(PSM_19)/nrow(DataFrame[DataFrame$Frag%in%c("[1 to 24]","[11 to 24]","[15 to 24]"),])
+  MR=c(MR_3,MR_4,MR_7,MR_9,MR_11,MR_12,MR_15,MR_17,MR_19)
+  GR = as.data.frame(matrix(ncol=9,nrow=11))
+  colnames(GR)=c(105,106,109,111,113,114,117,119,121)
+  rownames(GR)=Glycoforms
+  #GR is a dataframe that records the modification ratio of each glycan structre at each site. The rows are glycan structures and the cols are sites.
+  if (Ratio==T){
+    for(j in 1:9){for(i in 1:11){GR[i,j]= sum(str_detect(str_extract_all(PSM[[j]]$Sites, pattern=Patterns[j])%>%unlist(), Glycoforms_detected[i]))/nrow(PSM[[j]])}}
+    #GR["Total modification ratio",]=MR
+    if(Melt==T){
+      GR[,"glycan"]=rownames(GR)
+      GR=melt(GR)
+      GR$glycan=factor(GR$glycan,levels=Glycoforms)
+      GR[,"sample"]=SampleName
+    }
+    GR[is.na(GR)] = 0
+    return(GR)
+  }
+  else{
+    for(j in 1:9){for(i in 1:11){GR[i,j]= sum(str_detect(str_extract_all(PSM[[j]]$Sites, pattern=Patterns[j])%>%unlist(), Glycoforms_detected[i]))*MR[j]/nrow(PSM[[j]])}}
+    GR[is.na(GR)] = 0
+    if(Melt==T){
+      GR[,"glycan"]=rownames(GR)
+      GR=melt(GR)
+      GR$glycan=factor(GR$glycan,levels=Glycoforms)
+      GR[,"sample"]=SampleName
+    }
+    return(GR) 
+  }
+}
+GetIgAPSMs = function(DataFrame){
+  Glycoforms = c("N1","N2","H1N1","N1A1","H1N1A1","H1N1A2","H1N2","H2N2","H1N2A1","H2N2A1","H2N2A2")
+  Glycoforms_detected = c(",N1,",",N2,",",H1N1,",",N1A1,",",H1N1A1,",",H1N1A2,",",H1N2,",",H2N2,",",H1N2A1,",",H2N2A1,",",H2N2A2,")
+  Patterns = c("\\[(3),.*?\\]","\\[(4),.*?\\]","\\[(7),.*?\\]","\\[(9),.*?\\]","\\[(11),.*?\\]","\\[(12),.*?\\]","\\[(15),.*?\\]","\\[(17),.*?\\]","\\[(19),.*?\\]")
+  Kept_frags = c("[1 to 24]","[1 to 10]","[11 to 24]","[1 to 14]","[15 to 24]")
+  Kept_levels = c("Level1","Level1b")
+  DataFrame=DataFrame[,c(11,25,39,41)]
+  colnames(DataFrame)=c("Frag","DT","Level","Sites")
+  DataFrame=DataFrame[DataFrame$Frag%in%Kept_frags,]
+  Hinge_PSMs=nrow(DataFrame)
+  DataFrame=DataFrame[DataFrame$Level%in%Kept_levels,]
+  Filter_PSMs=nrow(DataFrame)
+  return(c(Hinge_PSMs,Filter_PSMs))}
+
+Sample_list=c("HC_27","HC_17","HC_47","HC_20","HC_23","HC_24","HC_25","HC_26","HC_34","HC_38","HC_46","HC_45",
+              "IgAN_1","IgAN_3","IgAN_4","IgAN_6","IgAN_7","IgAN_8","IgAN_10","IgAN_11","IgAN_12","IgAN_13",
+              "IgAN_136","IgAN_150","IgAN_154","IgAN_159","IgAN_192","IgAN_194","IgAN_195","IgAN_200","IgAN_203","IgAN_218",
+              "IgAN_221","IgAN_204","IgAN_183","IgAN_169","IgAN_156","IgAN_133","IgAN_115","IgAN_114","IgAN_111","IgAN_102",
+              "MN_1","MN_2","MN_3","MN_4", "MN_5","MN_6","MN_7",
+              "MSD_1","MSD_2","MSD_3","MSD_4",
+              "LN_1","LN_2","LN_3","LN_4",
+              "FSGS_1","FSGS_2","FSGS_3","FSGS_4","FSGS_5","FSGS_6","FSGS_7","FSGS_8",
+              "HSPN_1","HSPN_2","HSPN_3","HSPN_4")
+
+SN=length(Sample_list)#sample number
+Types=str_remove(Sample_list, "_\\d+")#types label
+
+Data_input=list()
+for(i in 1:SN){Data_input[[i]]=read.csv(str_c(Sample_list[i],".csv"));names(Data_input)[i]=Sample_list[i]}
+
+#PSM filtering
+PSMs=matrix(ncol=3)%>%as.data.frame();colnames(PSMs)=c("sample","all_PSMs","filtered_PSMs")
+for(i in 1:SN){PSMs[i,2:3]=GetIgAPSMs(Data_input[[i]]);PSMs[i,1]=Sample_list[i]}
+PSMs <- PSMs %>%
+  mutate(
+    prefix = str_extract(sample, "^[^_]+"),
+    # Second, categorize based on that prefix
+    category = case_when(
+      prefix == "HC"   ~ "HC",
+      prefix == "IgAN" ~ "IgAN",
+      TRUE             ~ "others"  # This catches everything else
+    )
+  ) 
+
+#update sample list by removing samples with filtered_PSMs < 140
+Sample_list=c("HC_27","HC_17","HC_47","HC_20","HC_23","HC_24","HC_25","HC_26","HC_34","HC_38","HC_46",
+              "IgAN_1","IgAN_3","IgAN_4","IgAN_6","IgAN_7","IgAN_8","IgAN_10","IgAN_11","IgAN_12","IgAN_13",
+              "IgAN_136","IgAN_150","IgAN_154","IgAN_159","IgAN_192","IgAN_194","IgAN_195","IgAN_200","IgAN_203","IgAN_218",
+              "IgAN_221","IgAN_204","IgAN_183","IgAN_169","IgAN_156","IgAN_133","IgAN_102","IgAN_115",
+              "MN_1","MN_2","MN_3","MN_4", "MN_5","MN_6","MN_7",
+              "MSD_1","MSD_2","MSD_3","MSD_4",
+              "LN_1","LN_2","LN_3","LN_4",
+              "FSGS_1","FSGS_2","FSGS_3","FSGS_4","FSGS_5","FSGS_6","FSGS_7","FSGS_8",
+              "HSPN_1","HSPN_2","HSPN_3","HSPN_4"
+)
+
+Data_input=list()
+SN=length(Sample_list)#sample number
+Types=str_remove(Sample_list, "_\\d+")#types label
+for(i in 1:SN){Data_input[[i]]=read.csv(str_c(Sample_list[i],".csv"));names(Data_input)[i]=Sample_list[i]}
+
+GR_list_Ratio=list()
+for(i in 1:SN){GR_list_Ratio[[i]]=GetGR(Data_input[[i]],Ratio=T,Melt=T,SampleName=Sample_list[i]);names(GR_list_Ratio)[i]=Sample_list[i]}
+
+GR_list_GM=list()
+for(i in 1:SN){GR_list_GM[[i]]=GetG(Data_input[[i]],Ratio=F,Melt=T,SampleName=Sample_list[i]);names(GR_list_Intensity)[i]=Sample_list[i]}
+
+
+GR_list_Intensity=list()
+for(i in 1:SN){GR_list_Intensity[[i]]=GetGR(Data_input[[i]],Ratio=F,Melt=T,SampleName=Sample_list[i]);names(GR_list_Intensity)[i]=Sample_list[i]}
+
+GR_list_Ratio_all=do.call(rbind, GR_list_Ratio)
+GR_list_Intensity_all=do.call(rbind, GR_list_Intensity)
+
+Intensity_matrix = do.call(cbind, lapply(GR_list_Intensity, function(x) x[,c("value")]))
+rownames(Intensity_matrix)=str_c(GR_list_Intensity[[1]][,1],GR_list_Intensity[[1]][,2],sep="_")
+Ratio_matrix = do.call(cbind, lapply(GR_list_Ratio, function(x) x[,c("value")]))
+rownames(Ratio_matrix)=str_c(GR_list_Ratio[[1]][,1],GR_list_Ratio[[1]][,2],sep="_")
+
+GR_list_Intensity_all <- GR_list_Intensity_all %>%  mutate(prefix = str_extract(sample, "^[^_]+"),
+                                                           category = case_when(
+                                                             prefix == "HC"   ~ "HC",
+                                                             prefix == "IgAN" ~ "IgAN",
+                                                             TRUE             ~ "others")) 
+
+GR_list_Intensity_all[,"intact"]=str_c(GR_list_Intensity_all$variable,"_",GR_list_Intensity_all$glycan)
+
+result <- GR_list_Intensity_all %>%
+  group_by(category, intact) %>%
+  summarize(median_value = median(value, na.rm = TRUE), .groups = "drop")
+
+result_ratios <- result %>%
+  # 1. Pivot the data: creates columns named 'HC', 'IgAN', and 'others'
+  pivot_wider(
+    names_from = category, 
+    values_from = median_value,
+    values_fill = 0 # Fills with 0 if a category is entirely missing for a specific 'intact'
+  ) %>%
+  # 2. Calculate the ratios with the zero-denominator condition
+  mutate(
+    ratio_IgAN_HC = ifelse(HC == 0, NA_real_, IgAN / HC),
+    ratio_IgAN_others = ifelse(others == 0, NA_real_, IgAN / others),
+    dif_IgAN_HC = ifelse(HC == 0, NA_real_, IgAN - HC),
+    dif_IgAN_others = ifelse(others == 0, NA_real_, IgAN - others)
+  )%>% filter(!is.na(ratio_IgAN_HC) & !is.na(ratio_IgAN_others))
+
+result_ratios=result_ratios[result_ratios$IgAN!=0,]
+result_ratios <- result_ratios %>%
+  separate(
+    col = intact, 
+    into = c("variable", "glycan"), # Names for your new columns
+    sep = "_",                      # The character to split by
+    remove = FALSE                  # Set to TRUE if you want to delete the original 'intact' column
+  )
+
+result_ratios <- result_ratios %>%
+  mutate(
+    glycan_category = if_else(
+      glycan %in% c("N1", "N2", "N1A1"), 
+      "Galactose-deficient", 
+      "Galactosylated"
+    )
+  )
